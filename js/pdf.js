@@ -1,6 +1,8 @@
 import { money, fmtTime, fmtDate } from './util.js';
+import { sortAsc, slug } from './report.js';
 
-export async function exportPDF(entries, { title, client, period }) {
+export async function exportPDF(entries, { name, client, period, suffix }) {
+  entries = sortAsc(entries);
   const jsPDF = window.jspdf?.jsPDF;
   if (!jsPDF) throw new Error('jsPDF indisponível (conecte-se à internet uma vez)');
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
@@ -9,7 +11,7 @@ export async function exportPDF(entries, { title, client, period }) {
   doc.setFontSize(20); doc.setFont('helvetica', 'bold');
   doc.text('HORAS', 40, 50);
   doc.setFontSize(11); doc.setFont('helvetica', 'normal'); doc.setTextColor(90);
-  doc.text(title || 'Relatório de horas', 40, 68);
+  doc.text(name ? `Relatório de horas - ${name}` : 'Relatório de horas', 40, 68);
   doc.text(`Cliente: ${client || 'Todos'}   |   Período: ${period || 'Todos'}`, 40, 84);
   doc.setTextColor(0);
 
@@ -29,16 +31,16 @@ export async function exportPDF(entries, { title, client, period }) {
     margin: { left: 40, right: 40 }
   });
 
-  const name = `horas-${(period || 'todos').replace(/\W+/g, '-')}.pdf`;
+  const fname = ['horas', slug(name), suffix].filter(Boolean).join('-') + '.pdf';
   const blob = doc.output('blob');
-  const file = new File([blob], name, { type: 'application/pdf' });
+  const file = new File([blob], fname, { type: 'application/pdf' });
   // iOS/PWA: Share Sheet é o caminho mais confiável
   if (navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); return; }
+    try { await navigator.share({ files: [file], title: fname }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }

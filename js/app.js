@@ -1,11 +1,12 @@
 import * as store from './store.js';
 import * as gist from './gist.js';
 import { exportPDF } from './pdf.js';
+import { sortAsc, periodInfo, whatsappText, copyText, sumMinutes, fmtMins } from './report.js';
 import { uuid, esc, money, fmtTime, fmtDate, today, calcTotal, num } from './util.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $('#view');
-const state = { tab: 'registrar', editEntry: null, editClient: null, month: today().slice(0, 7), client: '' };
+const state = { tab: 'registrar', editEntry: null, editClient: null, mode: 'month', month: today().slice(0, 7), from: today().slice(0, 8) + '01', to: today(), client: '' };
 
 /* ---------- helpers ---------- */
 function toast(msg) {
@@ -139,28 +140,47 @@ function updateForm() {
 }
 
 function filtered() {
-  return D().entries
-    .filter(e => (!state.month || e.date.startsWith(state.month)) && (!state.client || e.client === state.client))
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  const inRange = e => state.mode === 'custom'
+    ? (!state.from || e.date >= state.from) && (!state.to || e.date <= state.to)
+    : (!state.month || e.date.startsWith(state.month));
+  return sortAsc(D().entries.filter(e => inRange(e) && (!state.client || e.client === state.client)));
 }
+
+function reportMeta() {
+  const p = periodInfo(state);
+  return { name: (D().settings.userName || '').trim(), periodLabel: p.label, suffix: p.suffix, period: p.label, client: state.client };
+}
+
 
 function viewHistorico() {
   const d = D(), list = filtered();
-  const mins = list.reduce((s, e) => s + e.hours * 60 + e.minutes, 0);
+  const mins = sumMinutes(list);
   const total = list.reduce((s, e) => s + e.totalValue, 0);
   const names = [...new Set([...d.clients.map(c => c.name), ...d.entries.map(e => e.client)])].sort();
   return `
   <div class="card">
     <div class="row">
-      <div><label>Mês</label><input type="month" id="fMonth" value="${state.month}"></div>
+      <div><label>Período</label><select id="fMode">
+        <option value="month" ${state.mode === 'month' ? 'selected' : ''}>Mensal</option>
+        <option value="custom" ${state.mode === 'custom' ? 'selected' : ''}>Personalizado</option></select></div>
       <div><label>Cliente</label><select id="fClient"><option value="">Todos</option>
         ${names.map(n => `<option ${n === state.client ? 'selected' : ''} value="${esc(n)}">${esc(n)}</option>`).join('')}</select></div>
     </div>
+    ${state.mode === 'custom'
+      ? `<div class="row"><div><label>De</label><input type="date" id="fFrom" value="${state.from}"></div>
+         <div><label>Até</label><input type="date" id="fTo" value="${state.to}"></div></div>`
+      : `<label>Mês</label><input type="month" id="fMonth" value="${state.month}">`}
+    <label>Seu Nome</label>
+    <input id="userName" value="${esc(d.settings.userName || '')}" placeholder="Aparece no PDF e no WhatsApp" autocomplete="name">
     <div class="summary" style="margin-top:14px">
-      <div><small>Tempo</small><b>${fmtTime(Math.floor(mins / 60), mins % 60)}</b></div>
+      <div><small>Tempo</small><b>${fmtMins(mins)}</b></div>
       <div><small>Total</small><b>${money(total)}</b></div>
     </div>
-    <button class="btn" data-act="pdf" ${list.length ? '' : 'disabled'}><i data-lucide="file-down"></i>Gerar PDF</button>
+    <button class="btn" data-act="wa" ${list.length ? '' : 'disabled'}><i data-lucide="copy"></i>Copiar para WhatsApp</button>
+    <div class="row">
+      <button class="btn sec" data-act="waOpen" ${list.length ? '' : 'disabled'}><i data-lucide="message-circle"></i>Abrir no WhatsApp</button>
+      <button class="btn sec" data-act="pdf" ${list.length ? '' : 'disabled'}><i data-lucide="file-down"></i>Gerar PDF</button>
+    </div>
   </div>
   <div class="card">
     ${list.length ? list.map(e => `
@@ -244,6 +264,7 @@ document.querySelector('.tabbar').addEventListener('click', e => {
 });
 
 view.addEventListener('input', e => {
+  if (e.target.id === 'userName') { D().settings.userName = e.target.value.trim(); store.save(); return; }
   const f = e.target.form;
   if (f?.id === 'entryForm') {
     if (e.target.name === 'time') e.target.value = maskTime(e.target.value);
@@ -265,6 +286,9 @@ view.addEventListener('focusout', e => {
 
 view.addEventListener('change', e => {
   if (e.target.id === 'fMonth') { state.month = e.target.value; render(); }
+  if (e.target.id === 'fMode') { state.mode = e.target.value; render(); }
+  if (e.target.id === 'fFrom') { state.from = e.target.value; render(); }
+  if (e.target.id === 'fTo') { state.to = e.target.value; render(); }
   if (e.target.id === 'fClient') { state.client = e.target.value; render(); }
   if (e.target.id === 'importFile') importFile(e.target.files[0]);
 });
@@ -324,8 +348,10 @@ view.addEventListener('click', async e => {
       if (confirm('Excluir cliente? (registros existentes são mantidos)')) { d.clients = d.clients.filter(x => x.id !== id); store.save(); render(); } break;
     case 'pdf':
       try {
-        await exportPDF(filtered(), { client: state.client, period: state.month ? state.month.split('-').reverse().join('/') : '' });
+        await exportPDF(filtered(), reportMeta());
       } catch (err) { toast(err.message); } break;
+    case 'wa': toast(await copyText(whatsappText(filtered(), reportMeta())) ? 'Copiado!' : 'Não foi possível copiar'); break;
+    case 'waOpen': window.open('https://wa.me/?text=' + encodeURIComponent(whatsappText(filtered(), reportMeta())), '_blank'); break;
     case 'push': pushNow(true); break;
     case 'pull': if (confirm('Substituir dados locais pelos do Gist?')) pullNow(true); break;
     case 'exportJson': {

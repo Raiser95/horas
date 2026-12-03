@@ -1,7 +1,7 @@
-﻿const CACHE = 'horas-v2';
+﻿const CACHE = 'horas-v3';
 const CORE = [
   './', './index.html', './manifest.json', './css/app.css',
-  './js/app.js', './js/store.js', './js/gist.js', './js/pdf.js', './js/util.js',
+  './js/app.js', './js/store.js', './js/gist.js', './js/pdf.js', './js/report.js', './js/util.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
   'https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
