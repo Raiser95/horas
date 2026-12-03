@@ -1,4 +1,4 @@
-const CACHE = 'horas-v1';
+﻿const CACHE = 'horas-v2';
 const CORE = [
   './', './index.html', './manifest.json', './css/app.css',
   './js/app.js', './js/store.js', './js/gist.js', './js/pdf.js', './js/util.js',

@@ -42,29 +42,100 @@ async function pullNow(force) {
 }
 
 /* ---------- views ---------- */
+const dayStr = off => {
+  const d = new Date(); d.setDate(d.getDate() - off); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+};
+const maskTime = s => {
+  const dg = String(s).replace(/\D/g, '').slice(-4);
+  return dg ? dg.padStart(4, '0').replace(/^(\d{2})(\d{2})$/, '$1:$2') : '';
+};
+const parseTime = s => {
+  const m = /^(\d{2}):(\d{2})$/.exec(s); if (!m) return null;
+  const h = +m[1], mi = +m[2];
+  return mi > 59 || h > 24 ? null : { h, mi };
+};
+const timeStr = mins => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+
+function recentClients() {
+  const d = D(), names = [];
+  [...d.entries].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).forEach(e => {
+    if (e.client && !names.includes(e.client)) names.push(e.client);
+  });
+  d.clients.forEach(c => { if (!names.includes(c.name)) names.push(c.name); });
+  return names.slice(0, 6);
+}
+
+function applyClient(f, name) {
+  const d = D();
+  const c = d.clients.find(x => x.name === name);
+  const last = [...d.entries].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).find(e => e.client === name);
+  f.client.value = name;
+  const city = last?.city || c?.defaultCity;
+  if (city) f.city.value = city;
+  const rate = c ? c.hourlyRate : last?.hourlyRate;
+  if (rate != null) f.hourlyRate.value = rate;
+  updateForm();
+}
+
 function viewRegistrar() {
   const d = D(), e = state.editEntry ? d.entries.find(x => x.id === state.editEntry) : null;
-  const v = e || { date: today(), hours: '', minutes: '', client: '', city: '', description: '', hourlyRate: d.settings.defaultRate };
+  const v = e || { date: today(), hours: 0, minutes: 0, client: '', city: '', description: '', hourlyRate: d.settings.defaultRate };
+  const time = e ? timeStr(e.hours * 60 + e.minutes) : '';
+  const recents = e ? [] : recentClients();
   return `
   <form class="card" id="entryForm" autocomplete="off">
-    <h2>${e ? 'Editar registro' : 'Novo registro'}</h2>
-    <label>Data</label><input type="date" name="date" value="${v.date}" required>
+    <div class="timebox">
+      <input class="time" type="text" inputmode="numeric" name="time" value="${time}" placeholder="00:00" maxlength="5" aria-label="Tempo HH:MM" autofocus>
+      <div class="live" id="liveTotal">—</div>
+    </div>
+    <div class="chips center">
+      <button type="button" class="chip" data-act="adj" data-v="-30">-30m</button>
+      <button type="button" class="chip" data-act="adj" data-v="15">+15m</button>
+      <button type="button" class="chip" data-act="adj" data-v="30">+30m</button>
+      <button type="button" class="chip" data-act="adj" data-v="60">+1h</button>
+      <button type="button" class="chip alt" data-act="preset" data-v="240">4h</button>
+      <button type="button" class="chip alt" data-act="preset" data-v="480">8h</button>
+    </div>
+    <div class="rate">
+      <span id="rateView"><b id="rateLabel"></b> <button type="button" class="link" data-act="editRate">Alterar</button></span>
+      <input id="rateInput" type="text" inputmode="decimal" name="hourlyRate" value="${v.hourlyRate}" hidden>
+    </div>
+
+    <label>Data</label>
+    <div class="datebar">
+      <input type="date" name="date" value="${v.date}" required>
+      <button type="button" class="chip" data-act="day" data-v="0" id="dToday">Hoje</button>
+      <button type="button" class="chip" data-act="day" data-v="1" id="dYest">Ontem</button>
+    </div>
+
     <label>Cliente</label>
     <input name="client" list="clientList" value="${esc(v.client)}" placeholder="Nome do cliente" required>
     <datalist id="clientList">${d.clients.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
-    <div class="row">
-      <div><label>Horas</label><input type="number" inputmode="numeric" name="hours" min="0" max="24" value="${v.hours}" placeholder="0"></div>
-      <div><label>Minutos</label><input type="number" inputmode="numeric" name="minutes" min="0" max="59" value="${v.minutes}" placeholder="0"></div>
-    </div>
-    <div class="row">
-      <div><label>Cidade</label><input name="city" value="${esc(v.city)}"></div>
-      <div><label>Valor/hora (R$)</label><input type="text" inputmode="decimal" name="hourlyRate" value="${v.hourlyRate}"></div>
-    </div>
-    <label>Descrição do serviço</label><textarea name="description">${esc(v.description)}</textarea>
-    <div class="total" id="liveTotal">${money(e ? e.totalValue : 0)}</div>
-    <button class="btn" type="submit"><i data-lucide="check"></i>${e ? 'Salvar alterações' : 'Registrar'}</button>
+    ${recents.length ? `<div class="chips">${recents.map(n => `<button type="button" class="chip" data-act="recent" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+
+    <label>Cidade</label><input name="city" value="${esc(v.city)}" placeholder="Cidade">
+
+    <label>O que foi feito</label>
+    <textarea name="description" rows="2" placeholder="Descrição do serviço">${esc(v.description)}</textarea>
+
+    <button class="btn save" id="saveBtn" type="submit"><i data-lucide="check"></i><span>Salvar Registro</span></button>
     ${e ? '<button class="btn sec" type="button" data-act="cancelEntry">Cancelar</button>' : ''}
   </form>`;
+}
+
+function updateForm() {
+  const f = $('#entryForm'); if (!f) return;
+  const t = parseTime(f.time.value), rate = num(f.hourlyRate.value);
+  f.time.classList.toggle('invalid', !!f.time.value && !t);
+  const total = t ? calcTotal(t.h, t.mi, rate) : 0;
+  $('#liveTotal').textContent = t ? money(total) : '—';
+  $('#rateLabel').textContent = money(rate) + '/h';
+  $('#saveBtn span').textContent = t && (t.h || t.mi)
+    ? `${state.editEntry ? 'Atualizar' : 'Salvar'} • ${fmtTime(t.h, t.mi)} (${money(total)})` : 'Salvar Registro';
+  $('#dToday').classList.toggle('on', f.date.value === dayStr(0));
+  $('#dYest').classList.toggle('on', f.date.value === dayStr(1));
+  const ta = f.description; ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 220) + 'px';
 }
 
 function filtered() {
@@ -161,16 +232,12 @@ function render() {
   view.innerHTML = views[state.tab]();
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
   icons();
-  if (state.tab === 'registrar') updateTotal();
+  if (state.tab === 'registrar') updateForm();
 }
 
 function go(tab) { state.tab = tab; render(); window.scrollTo(0, 0); }
 
 /* ---------- eventos ---------- */
-function updateTotal() {
-  const f = $('#entryForm'); if (!f) return;
-  $('#liveTotal').textContent = money(calcTotal(f.hours.value, f.minutes.value, num(f.hourlyRate.value)));
-}
 
 document.querySelector('.tabbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if (b) { state.editEntry = state.editClient = null; go(b.dataset.tab); }
@@ -179,12 +246,21 @@ document.querySelector('.tabbar').addEventListener('click', e => {
 view.addEventListener('input', e => {
   const f = e.target.form;
   if (f?.id === 'entryForm') {
+    if (e.target.name === 'time') e.target.value = maskTime(e.target.value);
     if (e.target.name === 'client') {
       const c = D().clients.find(c => c.name === e.target.value);
       if (c) { f.hourlyRate.value = c.hourlyRate; if (c.defaultCity && !f.city.value) f.city.value = c.defaultCity; }
     }
-    updateTotal();
+    updateForm();
   }
+});
+
+view.addEventListener('focusout', e => {
+  if (e.target.name === 'time' && e.target.value) {
+    const [h, m] = e.target.value.split(':').map(Number);
+    if (m > 59) { e.target.value = `${String(h).padStart(2, '0')}:59`; updateForm(); }
+  }
+  if (e.target.id === 'rateInput') { $('#rateInput').hidden = true; $('#rateView').hidden = false; updateForm(); }
 });
 
 view.addEventListener('change', e => {
@@ -197,8 +273,9 @@ view.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, d = D();
   if (f.id === 'entryForm') {
-    const hours = Math.max(0, parseInt(f.hours.value) || 0);
-    let minutes = Math.min(59, Math.max(0, parseInt(f.minutes.value) || 0));
+    const t = parseTime(f.time.value);
+    if (!t) return toast('Tempo inválido (minutos 00–59)');
+    const { h: hours, mi: minutes } = t;
     if (!hours && !minutes) return toast('Informe o tempo trabalhado');
     const rate = num(f.hourlyRate.value);
     const data = { date: f.date.value, hours, minutes, client: f.client.value.trim(), city: f.city.value.trim(),
@@ -206,7 +283,7 @@ view.addEventListener('submit', e => {
     const wasEdit = !!state.editEntry;
     if (state.editEntry) { Object.assign(d.entries.find(x => x.id === state.editEntry), data); state.editEntry = null; }
     else d.entries.push({ id: uuid(), ...data, createdAt: new Date().toISOString() });
-    store.save(); toast('Registro salvo');
+    store.save(); toast('Registro salvo!');
     state.month = data.date.slice(0, 7);
     wasEdit ? go('historico') : render();
   }
@@ -227,6 +304,16 @@ view.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const d = D(), id = b.dataset.id;
   switch (b.dataset.act) {
+    case 'adj': case 'preset': {
+      const f = $('#entryForm'), t = parseTime(f.time.value), cur = t ? t.h * 60 + t.mi : 0, v = +b.dataset.v;
+      const next = b.dataset.act === 'preset' ? v : cur + v;
+      f.time.value = timeStr(Math.min(24 * 60, Math.max(0, next))); updateForm(); break;
+    }
+    case 'day': { const f = $('#entryForm'); f.date.value = dayStr(+b.dataset.v); updateForm(); break; }
+    case 'recent': applyClient($('#entryForm'), b.dataset.name); break;
+    case 'editRate': {
+      const i = $('#rateInput'); i.hidden = false; $('#rateView').hidden = true; i.focus(); i.select(); break;
+    }
     case 'editEntry': state.editEntry = id; go('registrar'); break;
     case 'cancelEntry': state.editEntry = null; render(); break;
     case 'delEntry':
